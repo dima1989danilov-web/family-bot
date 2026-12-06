@@ -8,6 +8,7 @@ from sqlalchemy import create_engine, text
 
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
+# --- Настройки страницы ---
 st.set_page_config(page_title="Семейный помощник", layout="centered", page_icon="🌿")
 
 # --- База данных ---
@@ -17,8 +18,8 @@ def get_db_engine():
 
 engine = get_db_engine()
 
-# --- Подключение к GigaChat (ИСПРАВЛЕНО: добавлен ttl=1500) ---
-@st.cache_resource(ttl=1500, show_spinner=False)  # <--- ИЗМЕНЕНИЕ
+# --- Подключение к GigaChat (с автообновлением токена) ---
+@st.cache_resource(ttl=1500, show_spinner=False)
 def get_gigachat_client():
     try:
         auth_key = st.secrets["GIGACHAT_AUTH_KEY"]
@@ -178,22 +179,28 @@ for msg in messages:
 if prompt := st.chat_input(f"Сообщение от {current_speaker}..."):
     save_message(room_id, current_speaker, prompt)
     
+    # Формируем историю для GigaChat, предотвращая имитацию
     history_for_ai = []
     for msg in messages[-10:]:
         if msg["sender"] == "Психолог":
             history_for_ai.append({"role": "assistant", "content": msg["content"]})
         else:
-            history_for_ai.append({"role": "user", "content": f"[{msg['sender']}]: {msg['content']}"})
+            history_for_ai.append({"role": "user", "content": f"Пользователь {msg['sender']} сказал: {msg['content']}"})
             
-    history_for_ai.append({"role": "user", "content": f"[{current_speaker}]: {prompt}"})
+    history_for_ai.append({"role": "user", "content": f"Пользователь {current_speaker} только что написал: {prompt}. Ответь ему как Психолог."})
 
     with st.spinner("Медиатор анализирует..."):
         system_prompt = f"""
-        Ты — профессиональный семейный психолог-медиатор. Сейчас на связи пара.
-        Партнер 1: {u1_name_def}. Партнер 2: {u2_name_def}. 
-        В квадратных скобках указано, кто именно написал сообщение.
-        Твоя задача — помогать им слышать друг друга. Если пишет один, отвечай ему, но напоминай учитывать чувства второго. Не принимай ничью сторону.
+        Ты — профессиональный семейный психолог-медиатор. 
+        Сейчас в чате общаются Партнер 1 ({u1_name_def}) и Партнер 2 ({u2_name_def}).
+        
+        ТВОИ СТРОГИЕ ПРАВИЛА:
+        1. Ты общаешься ТОЛЬКО от лица Психолога. 
+        2. КАТЕГОРИЧЕСКИ ЗАПРЕЩЕНО писать от лица {u1_name_def} или {u2_name_def}. Не имитируй их ответы и не придумывай за них реплики!
+        3. Не используй формат "[Имя]:" в своих сообщениях. Пиши просто текст, как живой человек.
+        4. Твоя задача — анализировать то, что пишут партнеры, и мягко направлять их, задавать вопросы обоим, помогать услышать друг друга. Не принимай ничью сторону.
         """
+        
         try:
             response = client.chat.completions.create(
                 model="GigaChat-2", 
