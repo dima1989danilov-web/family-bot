@@ -3,16 +3,15 @@ from openai import OpenAI
 import requests
 import uuid
 import urllib3
+import httpx
 
-# Отключаем предупреждения о сертификатах (особенность GigaChat)
+# Отключаем предупреждения о сертификатах
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
-# Настраиваем страницу
 st.set_page_config(page_title="Семейный помощник", layout="centered")
 st.title("🤖 Семейный помощник")
 st.warning("⚠️ **Важно:** Это не медицинская помощь. При острых ситуациях звоните 112 или психологам (8-800-2000-122).")
 
-# --- Подключение к GigaChat ---
 @st.cache_resource(show_spinner=False)
 def get_gigachat_client():
     try:
@@ -23,7 +22,7 @@ def get_gigachat_client():
         headers = {
             'Content-Type': 'application/x-www-form-urlencoded',
             'Accept': 'application/json',
-            'RqUID': str(uuid.uuid4()), # Генерируем уникальный ID для запроса
+            'RqUID': str(uuid.uuid4()),
             'Authorization': f'Basic {auth_key}'
         }
         
@@ -31,10 +30,14 @@ def get_gigachat_client():
         token_response = requests.post(auth_url, headers=headers, data=payload, verify=False)
         access_token = token_response.json()['access_token']
 
-        # Возвращаем клиент, совместимый с OpenAI
+        # Создаем HTTP-клиент, который не проверяет SSL-сертификаты
+        http_client = httpx.Client(verify=False)
+
+        # Возвращаем клиент с правильным адресом и отключенной проверкой
         return OpenAI(
             api_key=access_token,
-            base_url="https://gigachat.devices.sberbank.ru/api/v1"
+            base_url="https://api.giga.chat/v1", 
+            http_client=http_client 
         )
     except Exception as e:
         st.error(f"Ошибка авторизации: Проверьте ключ GIGACHAT_AUTH_KEY. Текст ошибки: {e}")
@@ -42,16 +45,13 @@ def get_gigachat_client():
 
 client = get_gigachat_client()
 
-# Сохраняем историю переписки
 if "messages" not in st.session_state:
     st.session_state.messages = [{"role": "assistant", "content": "Здравствуйте! Я ваш помощник по семейным отношениям. С чем бы вы хотели поработать сегодня?"}]
 
-# Показываем историю
 for message in st.session_state.messages:
     with st.chat_message(message["role"]):
         st.markdown(message["content"])
 
-# Поле ввода
 if prompt := st.chat_input("Задайте ваш вопрос..."):
     st.session_state.messages.append({"role": "user", "content": prompt})
     with st.chat_message("user"):
@@ -70,4 +70,5 @@ if prompt := st.chat_input("Задайте ваш вопрос..."):
                 st.markdown(answer)
                 st.session_state.messages.append({"role": "assistant", "content": answer})
             except Exception as e:
+                st.error(f"Произошла ошибка при обращении к GigaChat: {e}")
                 st.error(f"Произошла ошибка при обращении к GigaChat: {e}")
