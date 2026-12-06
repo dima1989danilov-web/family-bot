@@ -5,10 +5,10 @@ import uuid
 import urllib3
 import httpx
 from sqlalchemy import create_engine, text
+import time
 
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
-# --- Настройки страницы ---
 st.set_page_config(page_title="Семейный помощник", layout="centered", page_icon="🌿")
 
 # --- База данных ---
@@ -131,11 +131,8 @@ with st.sidebar:
                     st.error(f"Ошибка: {e}")
 
     st.divider()
-    
-    if st.button("🔄 Обновить чат", use_container_width=True, help="Нажмите, чтобы увидеть новые сообщения партнера"):
-        st.rerun()
 
-    # НОВАЯ КНОПКА ОЧИСТКИ ИСТОРИИ
+    # Кнопка очистки истории
     if st.button("🗑️ Очистить историю комнаты", use_container_width=True, type="secondary"):
         try:
             with engine.begin() as conn:
@@ -166,26 +163,36 @@ def save_message(rid, sender, content):
     except:
         pass
 
-# --- Отображение чата ---
-messages = load_messages(room_id)
+# --- ОТОБРАЖЕНИЕ ЧАТА С АВТООБНОВЛЕНИЕМ ---
+# Мы обернули функцию в @st.fragment(run_every="3s"), чтобы она обновлялась сама каждые 3 секунды
+@st.fragment(run_every="3s")
+def render_chat():
+    messages = load_messages(room_id)
+    
+    if not messages:
+        welcome = "Здравствуйте! Я ваш семейный медиатор. Заполните карточки в меню слева и напишите, что вас беспокоит."
+        save_message(room_id, "Психолог", welcome)
+        # Используем run_scope="fragment", чтобы не перезагружать всю страницу, а только этот блок
+        st.rerun(scope="fragment")
 
-if not messages:
-    welcome = "Здравствуйте! Я ваш семейный медиатор. Заполните карточки в меню слева и напишите, что вас беспокоит."
-    save_message(room_id, "Психолог", welcome)
-    st.rerun()
+    for msg in messages:
+        if msg["sender"] == "Психолог":
+            with st.chat_message("assistant", avatar="👩‍⚕️"):
+                st.markdown(msg["content"])
+        else:
+            with st.chat_message("user", avatar="👤"):
+                st.caption(f"**{msg['sender']}**")
+                st.markdown(msg["content"])
 
-for msg in messages:
-    if msg["sender"] == "Психолог":
-        with st.chat_message("assistant", avatar="👩‍⚕️"):
-            st.markdown(msg["content"])
-    else:
-        with st.chat_message("user", avatar="👤"):
-            st.caption(f"**{msg['sender']}**")
-            st.markdown(msg["content"])
+# Вызываем функцию отображения
+render_chat()
 
 # --- Ввод сообщения ---
 if prompt := st.chat_input(f"Сообщение от {current_speaker}..."):
     save_message(room_id, current_speaker, prompt)
+    
+    # Загружаем актуальную историю
+    messages = load_messages(room_id)
     
     history_for_ai = []
     for msg in messages[-10:]:
@@ -197,7 +204,6 @@ if prompt := st.chat_input(f"Сообщение от {current_speaker}..."):
     history_for_ai.append({"role": "user", "content": f"Пользователь {current_speaker} только что написал: {prompt}"})
 
     with st.spinner("Медиатор анализирует..."):
-        # ОБНОВЛЕННЫЙ ПРОМПТ: Теперь бот медиатор, а не личный психолог
         system_prompt = f"""
         Ты — профессиональный семейный психолог-медиатор. 
         Сейчас в чате общаются двое: {u1_name_def} и {u2_name_def}.
@@ -216,6 +222,6 @@ if prompt := st.chat_input(f"Сообщение от {current_speaker}..."):
             )
             answer = response.choices[0].message.content
             save_message(room_id, "Психолог", answer)
-            st.rerun()
+            st.rerun() # Перезапускаем страницу, чтобы сразу увидеть ответ
         except Exception as e:
             st.error(f"Ошибка: {e}")
