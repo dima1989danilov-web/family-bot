@@ -8,7 +8,6 @@ from sqlalchemy import create_engine, text
 
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
-# --- Настройки страницы ---
 st.set_page_config(page_title="Семейный помощник", layout="centered", page_icon="🌿")
 
 # --- База данных ---
@@ -18,8 +17,8 @@ def get_db_engine():
 
 engine = get_db_engine()
 
-# --- Подключение к GigaChat ---
-@st.cache_resource(show_spinner=False)
+# --- Подключение к GigaChat (ИСПРАВЛЕНО: добавлен ttl=1500) ---
+@st.cache_resource(ttl=1500, show_spinner=False)  # <--- ИЗМЕНЕНИЕ
 def get_gigachat_client():
     try:
         auth_key = st.secrets["GIGACHAT_AUTH_KEY"]
@@ -53,7 +52,7 @@ if "room" not in st.query_params:
     with tab1:
         st.write("Нажмите кнопку ниже, чтобы создать комнату. Вы получите код, который нужно отправить партнеру.")
         if st.button("➕ Создать комнату", use_container_width=True, type="primary"):
-            new_room = str(uuid.uuid4())[:6].upper() # Генерируем код из 6 букв/цифр
+            new_room = str(uuid.uuid4())[:6].upper()
             st.query_params["room"] = new_room
             st.rerun()
             
@@ -73,7 +72,6 @@ if "room" not in st.query_params:
 # ==========================================
 room_id = st.query_params["room"]
 
-# Шапка сайта
 st.title(f"💑 Комната: {room_id}")
 st.info("💡 Чтобы пригласить партнера, просто скопируйте ссылку из адресной строки браузера и отправьте ему.")
 st.warning("⚠️ **Важно:** Это не медицинская помощь. При острых ситуациях звоните 112.")
@@ -89,14 +87,12 @@ def load_profile(rid):
 
 profile_data = load_profile(room_id)
 
-# Данные по умолчанию, если карточки еще не заполнены
 u1_name_def = profile_data[1] if profile_data else "Партнер 1"
 u2_name_def = profile_data[5] if profile_data else "Партнер 2"
 
 # === БОКОВАЯ ПАНЕЛЬ ===
 with st.sidebar:
     st.header("👤 Кто вы сейчас?")
-    # Выбор, от чьего имени писать
     current_speaker = st.radio(
         "Выберите себя:", 
         [u1_name_def, u2_name_def],
@@ -182,9 +178,8 @@ for msg in messages:
 if prompt := st.chat_input(f"Сообщение от {current_speaker}..."):
     save_message(room_id, current_speaker, prompt)
     
-    # Формируем историю для GigaChat
     history_for_ai = []
-    for msg in messages[-10:]: # Берем последние 10 сообщений
+    for msg in messages[-10:]:
         if msg["sender"] == "Психолог":
             history_for_ai.append({"role": "assistant", "content": msg["content"]})
         else:
