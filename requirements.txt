@@ -2,3 +2,5 @@ streamlit
 openai
 requests
 httpx
+sqlalchemy
+psycopg2-binary
