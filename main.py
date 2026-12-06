@@ -18,7 +18,7 @@ def get_db_engine():
 
 engine = get_db_engine()
 
-# --- Подключение к GigaChat (с автообновлением токена) ---
+# --- Подключение к GigaChat ---
 @st.cache_resource(ttl=1500, show_spinner=False)
 def get_gigachat_client():
     try:
@@ -42,7 +42,7 @@ def get_gigachat_client():
 client = get_gigachat_client()
 
 # ==========================================
-# ЭКРАН ВХОДА (Если нет кода комнаты в ссылке)
+# ЭКРАН ВХОДА
 # ==========================================
 if "room" not in st.query_params:
     st.title("💑 Добро пожаловать в Семейный помощник")
@@ -51,15 +51,13 @@ if "room" not in st.query_params:
     tab1, tab2 = st.tabs(["Создать новую комнату", "Войти по коду"])
     
     with tab1:
-        st.write("Нажмите кнопку ниже, чтобы создать комнату. Вы получите код, который нужно отправить партнеру.")
         if st.button("➕ Создать комнату", use_container_width=True, type="primary"):
             new_room = str(uuid.uuid4())[:6].upper()
             st.query_params["room"] = new_room
             st.rerun()
             
     with tab2:
-        st.write("Если партнер уже создал комнату, введите код здесь:")
-        room_input = st.text_input("Код комнаты:").upper().strip()
+        room_input = st.text_input("Введите код комнаты:").upper().strip()
         if st.button("Войти", use_container_width=True):
             if room_input:
                 st.query_params["room"] = room_input
@@ -77,7 +75,6 @@ st.title(f"💑 Комната: {room_id}")
 st.info("💡 Чтобы пригласить партнера, просто скопируйте ссылку из адресной строки браузера и отправьте ему.")
 st.warning("⚠️ **Важно:** Это не медицинская помощь. При острых ситуациях звоните 112.")
 
-# --- Загрузка профиля ---
 def load_profile(rid):
     try:
         with engine.connect() as conn:
@@ -134,8 +131,19 @@ with st.sidebar:
                     st.error(f"Ошибка: {e}")
 
     st.divider()
+    
     if st.button("🔄 Обновить чат", use_container_width=True, help="Нажмите, чтобы увидеть новые сообщения партнера"):
         st.rerun()
+
+    # НОВАЯ КНОПКА ОЧИСТКИ ИСТОРИИ
+    if st.button("🗑️ Очистить историю комнаты", use_container_width=True, type="secondary"):
+        try:
+            with engine.begin() as conn:
+                conn.execute(text("DELETE FROM messages WHERE room_id = :rid"), {"rid": room_id})
+            st.success("История чата очищена!")
+            st.rerun()
+        except Exception as e:
+            st.error(f"Ошибка очистки: {e}")
         
     if st.button("🚪 Выйти из комнаты", use_container_width=True):
         st.query_params.clear()
@@ -179,7 +187,6 @@ for msg in messages:
 if prompt := st.chat_input(f"Сообщение от {current_speaker}..."):
     save_message(room_id, current_speaker, prompt)
     
-    # Формируем историю для GigaChat, предотвращая имитацию
     history_for_ai = []
     for msg in messages[-10:]:
         if msg["sender"] == "Психолог":
@@ -187,18 +194,19 @@ if prompt := st.chat_input(f"Сообщение от {current_speaker}..."):
         else:
             history_for_ai.append({"role": "user", "content": f"Пользователь {msg['sender']} сказал: {msg['content']}"})
             
-    history_for_ai.append({"role": "user", "content": f"Пользователь {current_speaker} только что написал: {prompt}. Ответь ему как Психолог."})
+    history_for_ai.append({"role": "user", "content": f"Пользователь {current_speaker} только что написал: {prompt}"})
 
     with st.spinner("Медиатор анализирует..."):
+        # ОБНОВЛЕННЫЙ ПРОМПТ: Теперь бот медиатор, а не личный психолог
         system_prompt = f"""
         Ты — профессиональный семейный психолог-медиатор. 
-        Сейчас в чате общаются Партнер 1 ({u1_name_def}) и Партнер 2 ({u2_name_def}).
+        Сейчас в чате общаются двое: {u1_name_def} и {u2_name_def}.
         
         ТВОИ СТРОГИЕ ПРАВИЛА:
-        1. Ты общаешься ТОЛЬКО от лица Психолога. 
-        2. КАТЕГОРИЧЕСКИ ЗАПРЕЩЕНО писать от лица {u1_name_def} или {u2_name_def}. Не имитируй их ответы и не придумывай за них реплики!
-        3. Не используй формат "[Имя]:" в своих сообщениях. Пиши просто текст, как живой человек.
-        4. Твоя задача — анализировать то, что пишут партнеры, и мягко направлять их, задавать вопросы обоим, помогать услышать друг друга. Не принимай ничью сторону.
+        1. Ты пишешь ТОЛЬКО от лица Психолога. Не имитируй ответы партнеров!
+        2. Ты работаешь с парой. Когда пишет один из партнеров (например, {current_speaker}), твоя задача — ответить ему, но ОБЯЗАТЕЛЬНО вовлечь в диалог второго партнера.
+        3. Используй технику медиации: "Я слышу тебя, {current_speaker}. А что ты, {u2_name_def if current_speaker == u1_name_def else u1_name_def}, думаешь по этому поводу?" или "Поделись, как это отзывается у тебя?"
+        4. Твоя цель — помочь им услышать друг друга. Не принимай ничью сторону.
         """
         
         try:
