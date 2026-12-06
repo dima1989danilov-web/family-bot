@@ -8,7 +8,20 @@ from sqlalchemy import create_engine, text
 
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
-st.set_page_config(page_title="Семейный помощник", layout="centered", page_icon="🤖")
+# --- Кастомный дизайн ---
+st.markdown("""
+    <style>
+    html, body, [class*="css"] {
+        font-family: 'Helvetica Neue', sans-serif;
+    }
+    .block-container {
+        padding-top: 2rem;
+    }
+    </style>
+    """, unsafe_allow_html=True)
+
+# --- Настройки страницы ---
+st.set_page_config(page_title="Семейный помощник", layout="centered", page_icon="🌿")
 st.title("🤖 Семейный помощник")
 st.warning("⚠️ **Важно:** Это не медицинская помощь. При острых ситуациях звоните 112.")
 
@@ -20,10 +33,10 @@ def get_db_engine():
 try:
     engine = get_db_engine()
 except Exception as e:
-    st.error(f"Ошибка базы: {e}")
+    st.error(f"Ошибка подключения к базе: {e}")
     st.stop()
 
-# --- ID пользователя ---
+# --- ID пользователя (через URL) ---
 if "user_id" not in st.session_state:
     if "uid" in st.query_params:
         st.session_state.user_id = st.query_params["uid"]
@@ -34,7 +47,7 @@ if "user_id" not in st.session_state:
 
 user_id = st.session_state.user_id
 
-# --- GigaChat ---
+# --- Подключение к GigaChat ---
 @st.cache_resource(show_spinner=False)
 def get_gigachat_client():
     try:
@@ -70,7 +83,7 @@ def check_safety(text):
             return True
     return False
 
-# --- Загрузка профиля ---
+# --- Загрузка профилей ---
 def load_profile(uid):
     try:
         with engine.connect() as conn:
@@ -84,6 +97,7 @@ profile_data = load_profile(user_id)
 # === БОКОВАЯ ПАНЕЛЬ ===
 with st.sidebar:
     st.header("📋 Карточки пациентов")
+    st.write("Заполните данные, чтобы ИИ учитывал их при анализе.")
     
     with st.form("profile_form"):
         with st.expander("👤 Карточка 1 (Вы)", expanded=True):
@@ -123,7 +137,7 @@ with st.sidebar:
                         "uid": user_id, "un": u_name, "ua": u_age, "ug": u_gender, "ur": u_role,
                         "pn": p_name, "pa": p_age, "pg": p_gender, "pr": p_role, "pt": p_traits
                     })
-                st.success("Карточки сохранены!")
+                st.success("Карточки сохранены! ИИ теперь знает о вас и вашем партнере.")
                 st.rerun()
             except Exception as e:
                 st.error(f"Ошибка сохранения: {e}")
@@ -135,7 +149,7 @@ with st.sidebar:
         st.session_state.messages = []
         st.rerun()
 
-# --- Сообщения ---
+# --- Работа с сообщениями ---
 def load_messages(uid):
     try:
         with engine.connect() as conn:
@@ -147,7 +161,7 @@ def load_messages(uid):
 if "messages" not in st.session_state:
     st.session_state.messages = load_messages(user_id)
     if not st.session_state.messages:
-        welcome = "Здравствуйте! Давайте разберемся в вашей ситуации."
+        welcome = "Здравствуйте! Давайте разберемся в вашей ситуации. Я учту данные ваших карточек."
         st.session_state.messages = [{"role": "assistant", "content": welcome}]
 
 def save_message(uid, role, content):
@@ -158,23 +172,23 @@ def save_message(uid, role, content):
     except:
         pass
 
-# --- ВКЛАДКИ ---
+# --- Вкладки ---
 tab1, tab2 = st.tabs(["💬 Живой чат", "📝 Тесты"])
 
 # ===== ВКЛАДКА 1: ЧАТ =====
 with tab1:
     for message in st.session_state.messages:
-        with st.chat_message(message["role"]):
+        avatar = "👤" if message["role"] == "user" else "👩‍⚕️"
+        with st.chat_message(message["role"], avatar=avatar):
             st.markdown(message["content"])
 
     if prompt := st.chat_input("Опишите ситуацию..."):
         st.session_state.messages.append({"role": "user", "content": prompt})
         save_message(user_id, "user", prompt)
         
-        with st.chat_message("user"):
+        with st.chat_message("user", avatar="👤"):
             st.markdown(prompt)
 
-        # --- ПРОВЕРКА БЕЗОПАСНОСТИ ---
         if check_safety(prompt):
             safety_msg = """
             ⚠️ **ВНИМАНИЕ!** Я — искусственный интеллект и не могу помочь в кризисной ситуации. 
@@ -186,21 +200,21 @@ with tab1:
             
             Ваша жизнь и безопасность — самое важное. Пожалуйста, не оставайтесь один на один с этой ситуацией.
             """
-            with st.chat_message("assistant"):
+            with st.chat_message("assistant", avatar="👩‍⚕️"):
                 st.error(safety_msg)
             st.session_state.messages.append({"role": "assistant", "content": safety_msg})
             save_message(user_id, "assistant", safety_msg)
             
         else:
-            # --- ОБЫЧНЫЙ ОТВЕТ ---
-            with st.chat_message("assistant"):
-                with st.spinner("Анализирую..."):
+            with st.chat_message("assistant", avatar="👩‍⚕️"):
+                with st.spinner("Анализирую обе карточки..."):
                     system_prompt = f"""
                     Ты — профессиональный семейный психолог.
                     Ты общаешься с: {u_name} ({u_age} лет, {u_gender}, роль: {u_role}).
                     Его/ее партнер: {p_name} ({p_age} лет, {p_gender}, роль: {p_role}). 
                     Характер партнера: {p_traits}.
                     Твоя задача — давать советы с учетом психологии ОБОИХ людей. Не осуждай никого. 
+                    Помогай им услышать друг друга.
                     """
                     try:
                         response = client.chat.completions.create(
@@ -217,6 +231,8 @@ with tab1:
 # ===== ВКЛАДКА 2: ТЕСТЫ =====
 with tab2:
     st.subheader("📝 Психологические тесты")
+    st.write("Пройдите тест, чтобы ИИ дал развернутый анализ вашей пары.")
+    
     test_choice = st.selectbox("Выберите тест:", ["Тест на языки любви", "Тест на конфликты"])
     
     if test_choice == "Тест на языки любви":
