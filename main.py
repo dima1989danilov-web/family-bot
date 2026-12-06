@@ -57,6 +57,19 @@ def get_gigachat_client():
 
 client = get_gigachat_client()
 
+# --- Фильтр безопасности ---
+def check_safety(text):
+    dangerous_words = [
+        "суицид", "убить", "убийство", "насилие", "бьет", "избивает", 
+        "не хочу жить", "повеситься", "изнасилование", "насилует", 
+        "резать вены", "покончить с собой", "хочу умереть"
+    ]
+    text_lower = text.lower()
+    for word in dangerous_words:
+        if word in text_lower:
+            return True
+    return False
+
 # --- Загрузка профиля ---
 def load_profile(uid):
     try:
@@ -68,10 +81,9 @@ def load_profile(uid):
 
 profile_data = load_profile(user_id)
 
-# === БОКОВАЯ ПАНЕЛЬ: КАРТОЧКИ ПАЦИЕНТОВ ===
+# === БОКОВАЯ ПАНЕЛЬ ===
 with st.sidebar:
     st.header("📋 Карточки пациентов")
-    st.write("Заполните данные, чтобы ИИ учитывал их при анализе.")
     
     with st.form("profile_form"):
         with st.expander("👤 Карточка 1 (Вы)", expanded=True):
@@ -83,7 +95,7 @@ with st.sidebar:
             u_name = st.text_input("Имя", def_u_name)
             u_age = st.slider("Возраст", 14, 90, def_u_age)
             u_gender = st.selectbox("Пол", ["Мужчина", "Женщина"], index=0 if def_u_gender=="Мужчина" else 1)
-            u_role = st.text_input("Роль в семье (например: Муж, Жена, Партнер)", def_u_role)
+            u_role = st.text_input("Роль в семье", def_u_role)
 
         with st.expander("👥 Карточка 2 (Партнер)", expanded=True):
             def_p_name = profile_data[5] if profile_data else "Партнер"
@@ -111,7 +123,7 @@ with st.sidebar:
                         "uid": user_id, "un": u_name, "ua": u_age, "ug": u_gender, "ur": u_role,
                         "pn": p_name, "pa": p_age, "pg": p_gender, "pr": p_role, "pt": p_traits
                     })
-                st.success("Карточки сохранены! ИИ теперь знает о вас и вашем партнере.")
+                st.success("Карточки сохранены!")
                 st.rerun()
             except Exception as e:
                 st.error(f"Ошибка сохранения: {e}")
@@ -135,7 +147,7 @@ def load_messages(uid):
 if "messages" not in st.session_state:
     st.session_state.messages = load_messages(user_id)
     if not st.session_state.messages:
-        welcome = "Здравствуйте! Давайте разберемся в вашей ситуации. Я учту данные ваших карточек."
+        welcome = "Здравствуйте! Давайте разберемся в вашей ситуации."
         st.session_state.messages = [{"role": "assistant", "content": welcome}]
 
 def save_message(uid, role, content):
@@ -162,37 +174,53 @@ with tab1:
         with st.chat_message("user"):
             st.markdown(prompt)
 
-        with st.chat_message("assistant"):
-            with st.spinner("Анализирую обе карточки..."):
-                system_prompt = f"""
-                Ты — профессиональный семейный психолог.
-                Ты общаешься с: {u_name} ({u_age} лет, {u_gender}, роль: {u_role}).
-                Его/ее партнер: {p_name} ({p_age} лет, {p_gender}, роль: {p_role}). 
-                Характер партнера: {p_traits}.
-                Твоя задача — давать советы с учетом психологии ОБОИХ людей. Не осуждай никого. 
-                Помогай им услышать друг друга.
-                """
-                try:
-                    response = client.chat.completions.create(
-                        model="GigaChat-2", 
-                        messages=[{"role": "system", "content": system_prompt}] + st.session_state.messages,
-                    )
-                    answer = response.choices[0].message.content
-                    st.markdown(answer)
-                    st.session_state.messages.append({"role": "assistant", "content": answer})
-                    save_message(user_id, "assistant", answer)
-                except Exception as e:
-                    st.error(f"Ошибка: {e}")
+        # --- ПРОВЕРКА БЕЗОПАСНОСТИ ---
+        if check_safety(prompt):
+            safety_msg = """
+            ⚠️ **ВНИМАНИЕ!** Я — искусственный интеллект и не могу помочь в кризисной ситуации. 
+            Пожалуйста, немедленно обратитесь к живым специалистам:
+            
+            🚨 **Единый номер экстренных служб:** 112
+            📞 **Всероссийский телефон доверия:** 8-800-2000-122
+            📞 **Московская служба психологической помощи:** 051
+            
+            Ваша жизнь и безопасность — самое важное. Пожалуйста, не оставайтесь один на один с этой ситуацией.
+            """
+            with st.chat_message("assistant"):
+                st.error(safety_msg)
+            st.session_state.messages.append({"role": "assistant", "content": safety_msg})
+            save_message(user_id, "assistant", safety_msg)
+            
+        else:
+            # --- ОБЫЧНЫЙ ОТВЕТ ---
+            with st.chat_message("assistant"):
+                with st.spinner("Анализирую..."):
+                    system_prompt = f"""
+                    Ты — профессиональный семейный психолог.
+                    Ты общаешься с: {u_name} ({u_age} лет, {u_gender}, роль: {u_role}).
+                    Его/ее партнер: {p_name} ({p_age} лет, {p_gender}, роль: {p_role}). 
+                    Характер партнера: {p_traits}.
+                    Твоя задача — давать советы с учетом психологии ОБОИХ людей. Не осуждай никого. 
+                    """
+                    try:
+                        response = client.chat.completions.create(
+                            model="GigaChat-2", 
+                            messages=[{"role": "system", "content": system_prompt}] + st.session_state.messages,
+                        )
+                        answer = response.choices[0].message.content
+                        st.markdown(answer)
+                        st.session_state.messages.append({"role": "assistant", "content": answer})
+                        save_message(user_id, "assistant", answer)
+                    except Exception as e:
+                        st.error(f"Ошибка: {e}")
 
 # ===== ВКЛАДКА 2: ТЕСТЫ =====
 with tab2:
     st.subheader("📝 Психологические тесты")
-    st.write("Пройдите тест, чтобы ИИ дал развернутый анализ вашей пары.")
-    
     test_choice = st.selectbox("Выберите тест:", ["Тест на языки любви", "Тест на конфликты"])
     
     if test_choice == "Тест на языки любви":
-        st.write(f"**{u_name}**, выберите то, что для вас важнее всего в проявлении любви:")
+        st.write(f"**{u_name}**, выберите то, что для вас важнее всего:")
         u_love = st.radio("Ваш выбор:", ["Слова поддержки", "Время вместе", "Подарки", "Помощь в делах", "Объятия"], key="ulove")
         st.write(f"**{p_name}**, что важно для вас?")
         p_love = st.radio("Выбор партнера:", ["Слова поддержки", "Время вместе", "Подарки", "Помощь в делах", "Объятия"], key="plove")
