@@ -63,7 +63,7 @@ if prompt := st.chat_input("Задайте ваш вопрос..."):
             
             try:
                 response = client.chat.completions.create(
-                    model="GigaChat", 
+                    model="GigaChat-2", 
                     messages=[{"role": "system", "content": system_prompt}] + st.session_state.messages,
                 )
                 answer = response.choices[0].message.content
