@@ -97,7 +97,6 @@ profile_data = load_profile(user_id)
 # === БОКОВАЯ ПАНЕЛЬ ===
 with st.sidebar:
     st.header("📋 Карточки пациентов")
-    st.write("Заполните данные, чтобы ИИ учитывал их при анализе.")
     
     with st.form("profile_form"):
         with st.expander("👤 Карточка 1 (Вы)", expanded=True):
@@ -144,9 +143,8 @@ with st.sidebar:
 
     st.divider()
     
-    # --- Кнопка скачивания истории ---
     if "messages" in st.session_state and len(st.session_state.messages) > 1:
-        chat_text = "История консультаций с Семейным помощником\n\n"
+        chat_text = "История консультаций\n\n"
         for msg in st.session_state.messages:
             role_name = "👤 Вы" if msg["role"] == "user" else "👩‍⚕️ Психолог"
             chat_text += f"{role_name}:\n{msg['content']}\n\n"
@@ -177,7 +175,7 @@ def load_messages(uid):
 if "messages" not in st.session_state:
     st.session_state.messages = load_messages(user_id)
     if not st.session_state.messages:
-        welcome = "Здравствуйте! Давайте разберемся в вашей ситуации. Я учту данные ваших карточек."
+        welcome = "Здравствуйте! Давайте разберемся в вашей ситуации."
         st.session_state.messages = [{"role": "assistant", "content": welcome}]
 
 def save_message(uid, role, content):
@@ -187,6 +185,28 @@ def save_message(uid, role, content):
                          {"uid": uid, "role": role, "content": content})
     except:
         pass
+
+# --- УМНАЯ ПАМЯТЬ (Суммаризация) ---
+def get_smart_history(history):
+    # Если история короткая (меньше 10 сообщений), возвращаем как есть
+    if len(history) < 10:
+        return history
+    
+    # Берем старые сообщения и делаем из них краткое резюме
+    old_messages = history[:-4] # оставляем последние 4 сообщения без изменений
+    summary_prompt = "Сделай краткое резюме (до 200 слов) этого диалога. О чем жалуется клиент, какие советы уже были даны, к чему пришли?"
+    
+    try:
+        response = client.chat.completions.create(
+            model="GigaChat-2",
+            messages=[{"role": "system", "content": summary_prompt}] + old_messages
+        )
+        summary_text = response.choices[0].message.content
+        
+        # Возвращаем: системное резюме + последние 4 сообщения
+        return [{"role": "assistant", "content": f"*(Справка: Краткое содержание предыдущего разговора: {summary_text})*"}] + history[-4:]
+    except:
+        return history # Если ошибка, просто возвращаем оригинал
 
 # --- Вкладки ---
 tab1, tab2 = st.tabs(["💬 Живой чат", "📝 Тесты"])
@@ -212,9 +232,6 @@ with tab1:
             
             🚨 **Единый номер экстренных служб:** 112
             📞 **Всероссийский телефон доверия:** 8-800-2000-122
-            📞 **Московская служба психологической помощи:** 051
-            
-            Ваша жизнь и безопасность — самое важное. Пожалуйста, не оставайтесь один на один с этой ситуацией.
             """
             with st.chat_message("assistant", avatar="👩‍⚕️"):
                 st.error(safety_msg)
@@ -223,19 +240,22 @@ with tab1:
             
         else:
             with st.chat_message("assistant", avatar="👩‍⚕️"):
-                with st.spinner("Анализирую обе карточки..."):
+                with st.spinner("Вспоминаю детали и анализирую..."):
                     system_prompt = f"""
                     Ты — профессиональный семейный психолог.
                     Ты общаешься с: {u_name} ({u_age} лет, {u_gender}, роль: {u_role}).
                     Его/ее партнер: {p_name} ({p_age} лет, {p_gender}, роль: {p_role}). 
                     Характер партнера: {p_traits}.
                     Твоя задача — давать советы с учетом психологии ОБОИХ людей. Не осуждай никого. 
-                    Помогай им услышать друг друга.
                     """
+                    
+                    # Применяем умную память!
+                    context_messages = get_smart_history(st.session_state.messages)
+                    
                     try:
                         response = client.chat.completions.create(
                             model="GigaChat-2", 
-                            messages=[{"role": "system", "content": system_prompt}] + st.session_state.messages,
+                            messages=[{"role": "system", "content": system_prompt}] + context_messages,
                         )
                         answer = response.choices[0].message.content
                         st.markdown(answer)
@@ -247,8 +267,6 @@ with tab1:
 # ===== ВКЛАДКА 2: ТЕСТЫ =====
 with tab2:
     st.subheader("📝 Психологические тесты")
-    st.write("Пройдите тест, чтобы ИИ дал развернутый анализ вашей пары.")
-    
     test_choice = st.selectbox("Выберите тест:", ["Тест на языки любви", "Тест на конфликты"])
     
     if test_choice == "Тест на языки любви":
@@ -259,7 +277,7 @@ with tab2:
         
         if st.button("Узнать совместимость"):
             with st.spinner("Анализирую..."):
-                prompt = f"Он выбрал: {u_love}. Она/он выбрал: {p_love}. Проанализируй совместимость языков любви. Дай 3 совета, как им проявить любовь друг к другу."
+                prompt = f"Он выбрал: {u_love}. Она/он выбрал: {p_love}. Проанализируй совместимость языков любви. Дай 3 совета."
                 resp = client.chat.completions.create(model="GigaChat-2", messages=[{"role": "user", "content": prompt}])
                 st.success("Результат:")
                 st.write(resp.choices[0].message.content)
@@ -271,7 +289,7 @@ with tab2:
         
         if st.button("Проанализировать конфликты"):
             with st.spinner("Анализирую..."):
-                prompt = f"Стиль при конфликте у первого: {u_conf}. У второго: {p_conf}. Как им не разругаться еще сильнее? Дай советы по снижению напряжения."
+                prompt = f"Стиль при конфликте у первого: {u_conf}. У второго: {p_conf}. Как им не разругаться еще сильнее?"
                 resp = client.chat.completions.create(model="GigaChat-2", messages=[{"role": "user", "content": prompt}])
                 st.success("Результат:")
                 st.write(resp.choices[0].message.content)
