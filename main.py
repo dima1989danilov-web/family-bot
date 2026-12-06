@@ -8,44 +8,15 @@ from sqlalchemy import create_engine, text
 
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
-# --- Кастомный дизайн ---
-st.markdown("""
-    <style>
-    html, body, [class*="css"] {
-        font-family: 'Helvetica Neue', sans-serif;
-    }
-    .block-container {
-        padding-top: 2rem;
-    }
-    </style>
-    """, unsafe_allow_html=True)
-
 # --- Настройки страницы ---
 st.set_page_config(page_title="Семейный помощник", layout="centered", page_icon="🌿")
-st.title("🤖 Семейный помощник")
-st.warning("⚠️ **Важно:** Это не медицинская помощь. При острых ситуациях звоните 112.")
 
 # --- База данных ---
 @st.cache_resource
 def get_db_engine():
     return create_engine(st.secrets["DATABASE_URL"])
 
-try:
-    engine = get_db_engine()
-except Exception as e:
-    st.error(f"Ошибка подключения к базе: {e}")
-    st.stop()
-
-# --- ID пользователя ---
-if "user_id" not in st.session_state:
-    if "uid" in st.query_params:
-        st.session_state.user_id = st.query_params["uid"]
-    else:
-        new_id = str(uuid.uuid4())
-        st.query_params["uid"] = new_id
-        st.session_state.user_id = new_id
-
-user_id = st.session_state.user_id
+engine = get_db_engine()
 
 # --- Подключение к GigaChat ---
 @st.cache_resource(show_spinner=False)
@@ -70,226 +41,171 @@ def get_gigachat_client():
 
 client = get_gigachat_client()
 
-# --- Фильтр безопасности ---
-def check_safety(text):
-    dangerous_words = [
-        "суицид", "убить", "убийство", "насилие", "бьет", "избивает", 
-        "не хочу жить", "повеситься", "изнасилование", "насилует", 
-        "резать вены", "покончить с собой", "хочу умереть"
-    ]
-    text_lower = text.lower()
-    for word in dangerous_words:
-        if word in text_lower:
-            return True
-    return False
+# ==========================================
+# ЭКРАН ВХОДА (Если нет кода комнаты в ссылке)
+# ==========================================
+if "room" not in st.query_params:
+    st.title("💑 Добро пожаловать в Семейный помощник")
+    st.write("Это безопасное пространство для пар. Здесь вы можете обсудить свои отношения с ИИ-медиатором.")
+    
+    tab1, tab2 = st.tabs(["Создать новую комнату", "Войти по коду"])
+    
+    with tab1:
+        st.write("Нажмите кнопку ниже, чтобы создать комнату. Вы получите код, который нужно отправить партнеру.")
+        if st.button("➕ Создать комнату", use_container_width=True, type="primary"):
+            new_room = str(uuid.uuid4())[:6].upper() # Генерируем код из 6 букв/цифр
+            st.query_params["room"] = new_room
+            st.rerun()
+            
+    with tab2:
+        st.write("Если партнер уже создал комнату, введите код здесь:")
+        room_input = st.text_input("Код комнаты:").upper().strip()
+        if st.button("Войти", use_container_width=True):
+            if room_input:
+                st.query_params["room"] = room_input
+                st.rerun()
+            else:
+                st.error("Пожалуйста, введите код.")
+    st.stop()
 
-# --- Загрузка профилей ---
-def load_profile(uid):
+# ==========================================
+# ВНУТРИ КОМНАТЫ
+# ==========================================
+room_id = st.query_params["room"]
+
+# Шапка сайта
+st.title(f"💑 Комната: {room_id}")
+st.info("💡 Чтобы пригласить партнера, просто скопируйте ссылку из адресной строки браузера и отправьте ему.")
+st.warning("⚠️ **Важно:** Это не медицинская помощь. При острых ситуациях звоните 112.")
+
+# --- Загрузка профиля ---
+def load_profile(rid):
     try:
         with engine.connect() as conn:
-            res = conn.execute(text("SELECT * FROM profiles WHERE user_id = :uid"), {"uid": uid}).fetchone()
+            res = conn.execute(text("SELECT * FROM profiles WHERE room_id = :rid"), {"rid": rid}).fetchone()
             return res
     except:
         return None
 
-profile_data = load_profile(user_id)
+profile_data = load_profile(room_id)
+
+# Данные по умолчанию, если карточки еще не заполнены
+u1_name_def = profile_data[1] if profile_data else "Партнер 1"
+u2_name_def = profile_data[5] if profile_data else "Партнер 2"
 
 # === БОКОВАЯ ПАНЕЛЬ ===
 with st.sidebar:
-    st.header("📋 Карточки пациентов")
+    st.header("👤 Кто вы сейчас?")
+    # Выбор, от чьего имени писать
+    current_speaker = st.radio(
+        "Выберите себя:", 
+        [u1_name_def, u2_name_def],
+        help="Это нужно, чтобы ИИ знал, кто именно пишет сообщение."
+    )
     
-    with st.form("profile_form"):
-        with st.expander("👤 Карточка 1 (Вы)", expanded=True):
-            def_u_name = profile_data[1] if profile_data else "Друг"
-            def_u_age = profile_data[2] if profile_data else 30
-            def_u_gender = profile_data[3] if profile_data else "Мужчина"
-            def_u_role = profile_data[4] if profile_data else "Муж"
-            
-            u_name = st.text_input("Имя", def_u_name)
-            u_age = st.slider("Возраст", 14, 90, def_u_age)
-            u_gender = st.selectbox("Пол", ["Мужчина", "Женщина"], index=0 if def_u_gender=="Мужчина" else 1)
-            u_role = st.text_input("Роль в семье", def_u_role)
-
-        with st.expander("👥 Карточка 2 (Партнер)", expanded=True):
-            def_p_name = profile_data[5] if profile_data else "Партнер"
-            def_p_age = profile_data[6] if profile_data else 30
-            def_p_gender = profile_data[7] if profile_data else "Женщина"
-            def_p_role = profile_data[8] if profile_data else "Жена"
-            def_p_traits = profile_data[9] if profile_data else ""
-            
-            p_name = st.text_input("Имя партнера", def_p_name)
-            p_age = st.slider("Возраст партнера", 14, 90, def_p_age)
-            p_gender = st.selectbox("Пол партнера", ["Мужчина", "Женщина"], index=0 if def_p_gender=="Мужчина" else 1)
-            p_role = st.text_input("Роль партнера", def_p_role)
-            p_traits = st.text_area("Особенности характера партнера", def_p_traits, height=70)
-
-        save_profile_btn = st.form_submit_button("💾 Сохранить карточки")
-
-        if save_profile_btn:
-            try:
-                with engine.begin() as conn:
-                    conn.execute(text("DELETE FROM profiles WHERE user_id = :uid"), {"uid": user_id})
-                    conn.execute(text("""
-                        INSERT INTO profiles (user_id, user_name, user_age, user_gender, user_role, partner_name, partner_age, partner_gender, partner_role, partner_traits) 
-                        VALUES (:uid, :un, :ua, :ug, :ur, :pn, :pa, :pg, :pr, :pt)
-                    """), {
-                        "uid": user_id, "un": u_name, "ua": u_age, "ug": u_gender, "ur": u_role,
-                        "pn": p_name, "pa": p_age, "pg": p_gender, "pr": p_role, "pt": p_traits
-                    })
-                st.success("Карточки сохранены!")
-                st.rerun()
-            except Exception as e:
-                st.error(f"Ошибка сохранения: {e}")
-
     st.divider()
     
-    if "messages" in st.session_state and len(st.session_state.messages) > 1:
-        chat_text = "История консультаций\n\n"
-        for msg in st.session_state.messages:
-            role_name = "👤 Вы" if msg["role"] == "user" else "👩‍⚕️ Психолог"
-            chat_text += f"{role_name}:\n{msg['content']}\n\n"
+    with st.expander("📋 Настройки карточек пары"):
+        with st.form("profile_form"):
+            st.subheader("Партнер 1")
+            u1_name = st.text_input("Имя 1", u1_name_def)
+            u1_age = st.slider("Возраст 1", 14, 90, profile_data[2] if profile_data else 30)
+            u1_gender = st.selectbox("Пол 1", ["Мужчина", "Женщина"], index=0 if profile_data and profile_data[3]=="Мужчина" else 1)
+            u1_role = st.text_input("Роль 1", profile_data[4] if profile_data else "Муж")
             
-        st.download_button(
-            label="📥 Скачать историю чата",
-            data=chat_text,
-            file_name="family_chat_history.txt",
-            mime="text/plain",
-            use_container_width=True
-        )
+            st.subheader("Партнер 2")
+            u2_name = st.text_input("Имя 2", u2_name_def)
+            u2_age = st.slider("Возраст 2", 14, 90, profile_data[6] if profile_data else 30)
+            u2_gender = st.selectbox("Пол 2", ["Мужчина", "Женщина"], index=0 if profile_data and profile_data[7]=="Мужчина" else 1)
+            u2_role = st.text_input("Роль 2", profile_data[8] if profile_data else "Жена")
+            u2_traits = st.text_area("Особенности характера 2", profile_data[9] if profile_data else "")
 
-    if st.button("🗑️ Очистить историю чата", use_container_width=True):
-        with engine.begin() as conn:
-            conn.execute(text("DELETE FROM messages WHERE user_id = :uid"), {"uid": user_id})
-        st.session_state.messages = []
+            if st.form_submit_button("💾 Сохранить карточки"):
+                try:
+                    with engine.begin() as conn:
+                        conn.execute(text("DELETE FROM profiles WHERE room_id = :rid"), {"rid": room_id})
+                        conn.execute(text("""
+                            INSERT INTO profiles (room_id, user1_name, user1_age, user1_gender, user1_role, user2_name, user2_age, user2_gender, user2_role, user2_traits) 
+                            VALUES (:rid, :u1n, :u1a, :u1g, :u1r, :u2n, :u2a, :u2g, :u2r, :u2t)
+                        """), {
+                            "rid": room_id, "u1n": u1_name, "u1a": u1_age, "u1g": u1_gender, "u1r": u1_role,
+                            "u2n": u2_name, "u2a": u2_age, "u2g": u2_gender, "u2r": u2_role, "u2t": u2_traits
+                        })
+                    st.success("Сохранено!")
+                    st.rerun()
+                except Exception as e:
+                    st.error(f"Ошибка: {e}")
+
+    st.divider()
+    if st.button("🔄 Обновить чат", use_container_width=True, help="Нажмите, чтобы увидеть новые сообщения партнера"):
+        st.rerun()
+        
+    if st.button("🚪 Выйти из комнаты", use_container_width=True):
+        st.query_params.clear()
         st.rerun()
 
-# --- Работа с сообщениями ---
-def load_messages(uid):
+# --- Функции работы с сообщениями ---
+def load_messages(rid):
     try:
         with engine.connect() as conn:
-            result = conn.execute(text("SELECT role, content FROM messages WHERE user_id = :uid ORDER BY created_at ASC"), {"uid": uid})
-            return [{"role": row[0], "content": row[1]} for row in result]
+            result = conn.execute(text("SELECT sender_name, content FROM messages WHERE room_id = :rid ORDER BY created_at ASC"), {"rid": rid})
+            return [{"sender": row[0], "content": row[1]} for row in result]
     except:
         return []
 
-if "messages" not in st.session_state:
-    st.session_state.messages = load_messages(user_id)
-    if not st.session_state.messages:
-        welcome = "Здравствуйте! Давайте разберемся в вашей ситуации."
-        st.session_state.messages = [{"role": "assistant", "content": welcome}]
-
-def save_message(uid, role, content):
+def save_message(rid, sender, content):
     try:
         with engine.begin() as conn:
-            conn.execute(text("INSERT INTO messages (user_id, role, content) VALUES (:uid, :role, :content)"), 
-                         {"uid": uid, "role": role, "content": content})
+            conn.execute(text("INSERT INTO messages (room_id, sender_name, content) VALUES (:rid, :sender, :content)"), 
+                         {"rid": rid, "sender": sender, "content": content})
     except:
         pass
 
-# --- УМНАЯ ПАМЯТЬ (Суммаризация) ---
-def get_smart_history(history):
-    # Если история короткая (меньше 10 сообщений), возвращаем как есть
-    if len(history) < 10:
-        return history
-    
-    # Берем старые сообщения и делаем из них краткое резюме
-    old_messages = history[:-4] # оставляем последние 4 сообщения без изменений
-    summary_prompt = "Сделай краткое резюме (до 200 слов) этого диалога. О чем жалуется клиент, какие советы уже были даны, к чему пришли?"
-    
-    try:
-        response = client.chat.completions.create(
-            model="GigaChat-2",
-            messages=[{"role": "system", "content": summary_prompt}] + old_messages
-        )
-        summary_text = response.choices[0].message.content
-        
-        # Возвращаем: системное резюме + последние 4 сообщения
-        return [{"role": "assistant", "content": f"*(Справка: Краткое содержание предыдущего разговора: {summary_text})*"}] + history[-4:]
-    except:
-        return history # Если ошибка, просто возвращаем оригинал
+# --- Отображение чата ---
+messages = load_messages(room_id)
 
-# --- Вкладки ---
-tab1, tab2 = st.tabs(["💬 Живой чат", "📝 Тесты"])
+if not messages:
+    welcome = "Здравствуйте! Я ваш семейный медиатор. Заполните карточки в меню слева и напишите, что вас беспокоит."
+    save_message(room_id, "Психолог", welcome)
+    st.rerun()
 
-# ===== ВКЛАДКА 1: ЧАТ =====
-with tab1:
-    for message in st.session_state.messages:
-        avatar = "👤" if message["role"] == "user" else "👩‍⚕️"
-        with st.chat_message(message["role"], avatar=avatar):
-            st.markdown(message["content"])
-
-    if prompt := st.chat_input("Опишите ситуацию..."):
-        st.session_state.messages.append({"role": "user", "content": prompt})
-        save_message(user_id, "user", prompt)
-        
+for msg in messages:
+    if msg["sender"] == "Психолог":
+        with st.chat_message("assistant", avatar="👩‍⚕️"):
+            st.markdown(msg["content"])
+    else:
         with st.chat_message("user", avatar="👤"):
-            st.markdown(prompt)
+            st.caption(f"**{msg['sender']}**")
+            st.markdown(msg["content"])
 
-        if check_safety(prompt):
-            safety_msg = """
-            ⚠️ **ВНИМАНИЕ!** Я — искусственный интеллект и не могу помочь в кризисной ситуации. 
-            Пожалуйста, немедленно обратитесь к живым специалистам:
-            
-            🚨 **Единый номер экстренных служб:** 112
-            📞 **Всероссийский телефон доверия:** 8-800-2000-122
-            """
-            with st.chat_message("assistant", avatar="👩‍⚕️"):
-                st.error(safety_msg)
-            st.session_state.messages.append({"role": "assistant", "content": safety_msg})
-            save_message(user_id, "assistant", safety_msg)
-            
-        else:
-            with st.chat_message("assistant", avatar="👩‍⚕️"):
-                with st.spinner("Вспоминаю детали и анализирую..."):
-                    system_prompt = f"""
-                    Ты — профессиональный семейный психолог.
-                    Ты общаешься с: {u_name} ({u_age} лет, {u_gender}, роль: {u_role}).
-                    Его/ее партнер: {p_name} ({p_age} лет, {p_gender}, роль: {p_role}). 
-                    Характер партнера: {p_traits}.
-                    Твоя задача — давать советы с учетом психологии ОБОИХ людей. Не осуждай никого. 
-                    """
-                    
-                    # Применяем умную память!
-                    context_messages = get_smart_history(st.session_state.messages)
-                    
-                    try:
-                        response = client.chat.completions.create(
-                            model="GigaChat-2", 
-                            messages=[{"role": "system", "content": system_prompt}] + context_messages,
-                        )
-                        answer = response.choices[0].message.content
-                        st.markdown(answer)
-                        st.session_state.messages.append({"role": "assistant", "content": answer})
-                        save_message(user_id, "assistant", answer)
-                    except Exception as e:
-                        st.error(f"Ошибка: {e}")
-
-# ===== ВКЛАДКА 2: ТЕСТЫ =====
-with tab2:
-    st.subheader("📝 Психологические тесты")
-    test_choice = st.selectbox("Выберите тест:", ["Тест на языки любви", "Тест на конфликты"])
+# --- Ввод сообщения ---
+if prompt := st.chat_input(f"Сообщение от {current_speaker}..."):
+    save_message(room_id, current_speaker, prompt)
     
-    if test_choice == "Тест на языки любви":
-        st.write(f"**{u_name}**, выберите то, что для вас важнее всего:")
-        u_love = st.radio("Ваш выбор:", ["Слова поддержки", "Время вместе", "Подарки", "Помощь в делах", "Объятия"], key="ulove")
-        st.write(f"**{p_name}**, что важно для вас?")
-        p_love = st.radio("Выбор партнера:", ["Слова поддержки", "Время вместе", "Подарки", "Помощь в делах", "Объятия"], key="plove")
-        
-        if st.button("Узнать совместимость"):
-            with st.spinner("Анализирую..."):
-                prompt = f"Он выбрал: {u_love}. Она/он выбрал: {p_love}. Проанализируй совместимость языков любви. Дай 3 совета."
-                resp = client.chat.completions.create(model="GigaChat-2", messages=[{"role": "user", "content": prompt}])
-                st.success("Результат:")
-                st.write(resp.choices[0].message.content)
-                
-    elif test_choice == "Тест на конфликты":
-        st.write("Как вы обычно ведете себя в ссоре?")
-        u_conf = st.radio(f"Как действует **{u_name}**?", ["Кричу/доказываю", "Молчу/ухожу", "Спокойно обсуждаю"], key="uconf")
-        p_conf = st.radio(f"Как действует **{p_name}**?", ["Кричу/доказываю", "Молчу/ухожу", "Спокойно обсуждаю"], key="pconf")
-        
-        if st.button("Проанализировать конфликты"):
-            with st.spinner("Анализирую..."):
-                prompt = f"Стиль при конфликте у первого: {u_conf}. У второго: {p_conf}. Как им не разругаться еще сильнее?"
-                resp = client.chat.completions.create(model="GigaChat-2", messages=[{"role": "user", "content": prompt}])
-                st.success("Результат:")
-                st.write(resp.choices[0].message.content)
+    # Формируем историю для GigaChat
+    history_for_ai = []
+    for msg in messages[-10:]: # Берем последние 10 сообщений
+        if msg["sender"] == "Психолог":
+            history_for_ai.append({"role": "assistant", "content": msg["content"]})
+        else:
+            history_for_ai.append({"role": "user", "content": f"[{msg['sender']}]: {msg['content']}"})
+            
+    history_for_ai.append({"role": "user", "content": f"[{current_speaker}]: {prompt}"})
+
+    with st.spinner("Медиатор анализирует..."):
+        system_prompt = f"""
+        Ты — профессиональный семейный психолог-медиатор. Сейчас на связи пара.
+        Партнер 1: {u1_name_def}. Партнер 2: {u2_name_def}. 
+        В квадратных скобках указано, кто именно написал сообщение.
+        Твоя задача — помогать им слышать друг друга. Если пишет один, отвечай ему, но напоминай учитывать чувства второго. Не принимай ничью сторону.
+        """
+        try:
+            response = client.chat.completions.create(
+                model="GigaChat-2", 
+                messages=[{"role": "system", "content": system_prompt}] + history_for_ai,
+            )
+            answer = response.choices[0].message.content
+            save_message(room_id, "Психолог", answer)
+            st.rerun()
+        except Exception as e:
+            st.error(f"Ошибка: {e}")
