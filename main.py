@@ -36,7 +36,7 @@ except Exception as e:
     st.error(f"Ошибка подключения к базе: {e}")
     st.stop()
 
-# --- ID пользователя (через URL) ---
+# --- ID пользователя ---
 if "user_id" not in st.session_state:
     if "uid" in st.query_params:
         st.session_state.user_id = st.query_params["uid"]
@@ -137,12 +137,28 @@ with st.sidebar:
                         "uid": user_id, "un": u_name, "ua": u_age, "ug": u_gender, "ur": u_role,
                         "pn": p_name, "pa": p_age, "pg": p_gender, "pr": p_role, "pt": p_traits
                     })
-                st.success("Карточки сохранены! ИИ теперь знает о вас и вашем партнере.")
+                st.success("Карточки сохранены!")
                 st.rerun()
             except Exception as e:
                 st.error(f"Ошибка сохранения: {e}")
 
     st.divider()
+    
+    # --- Кнопка скачивания истории ---
+    if "messages" in st.session_state and len(st.session_state.messages) > 1:
+        chat_text = "История консультаций с Семейным помощником\n\n"
+        for msg in st.session_state.messages:
+            role_name = "👤 Вы" if msg["role"] == "user" else "👩‍⚕️ Психолог"
+            chat_text += f"{role_name}:\n{msg['content']}\n\n"
+            
+        st.download_button(
+            label="📥 Скачать историю чата",
+            data=chat_text,
+            file_name="family_chat_history.txt",
+            mime="text/plain",
+            use_container_width=True
+        )
+
     if st.button("🗑️ Очистить историю чата", use_container_width=True):
         with engine.begin() as conn:
             conn.execute(text("DELETE FROM messages WHERE user_id = :uid"), {"uid": user_id})
